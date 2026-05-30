@@ -115,7 +115,10 @@ def main(original_args=None):
         files = []
 
     # replace version in target files
-    vcs = _determine_vcs_dirty(VCS, defaults)
+    extra_files = args.extra_files if isinstance(args.extra_files, list) else list(
+        filter(None, (x.strip() for x in args.extra_files.splitlines()))
+    ) if args.extra_files else []
+    vcs = _determine_vcs_dirty(VCS, defaults, extra_files)
     files.extend(
         ConfiguredFile(file_name, version_config)
         for file_name
@@ -133,7 +136,7 @@ def main(original_args=None):
     # commit and tag
     if vcs:
         context = _commit_to_vcs(files, context, config_file, config_file_exists, vcs,
-                                 args, current_version, new_version)
+                                 args, current_version, new_version, extra_files)
         _tag_in_vcs(vcs, context, args)
 
 
@@ -285,7 +288,7 @@ def _load_configuration(config_file, explicit_config, defaults):
 
     defaults.update(dict(config.items("bumpversion")))
 
-    for listvaluename in ("serialize",):
+    for listvaluename in ("serialize", "extra_files"):
         try:
             value = config.get("bumpversion", listvaluename)
             defaults[listvaluename] = list(
@@ -474,6 +477,14 @@ def _parse_arguments_phase_3(remaining_argv, positionals, defaults, parser2):
         required="current_version" not in defaults,
     )
     parser3.add_argument(
+        "--extra-files",
+        metavar="FILE",
+        nargs="+",
+        default=defaults.get("extra_files", []),
+        dest="extra_files",
+        help="Additional files to stage alongside the version bump commit.",
+    )
+    parser3.add_argument(
         "--no-configured-files",
         action="store_true",
         default=False,
@@ -591,13 +602,13 @@ def _parse_new_version(args, new_version, vc):
     return new_version
 
 
-def _determine_vcs_dirty(possible_vcses, defaults):
+def _determine_vcs_dirty(possible_vcses, defaults, extra_files=None):
     for vcs in possible_vcses:
         if not vcs.is_usable():
             continue
 
         try:
-            vcs.assert_nondirty()
+            vcs.assert_nondirty(allowed_paths=extra_files)
         except WorkingDirectoryIsDirtyException as e:
             if not defaults["allow_dirty"]:
                 logger.warning(
@@ -663,7 +674,7 @@ def _update_config_file(
 
 
 def _commit_to_vcs(files, context, config_file, config_file_exists, vcs, args,
-                   current_version, new_version):
+                   current_version, new_version, extra_files=None):
     commit_files = [f.path for f in files]
     if config_file_exists:
         commit_files.append(config_file)
@@ -686,6 +697,11 @@ def _commit_to_vcs(files, context, config_file, config_file_exists, vcs, args,
 
         if do_commit:
             vcs.add_path(path)
+
+    if do_commit and extra_files:
+        for extra_path in extra_files:
+            logger.info("Adding extra file '%s' to %s", extra_path, vcs.__name__)
+            vcs.add_extra_path(extra_path)
 
     context = {
         "current_version": args.current_version,

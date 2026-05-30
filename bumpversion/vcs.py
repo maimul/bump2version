@@ -56,6 +56,10 @@ class BaseVCS:
                 return False
             raise
 
+    @classmethod
+    def add_extra_path(cls, path):
+        pass
+
 
 class Git(BaseVCS):
 
@@ -63,19 +67,26 @@ class Git(BaseVCS):
     _COMMIT_COMMAND = ["git", "commit", "-F"]
 
     @classmethod
-    def assert_nondirty(cls):
-        lines = [
-            line.strip()
-            for line in subprocess.check_output(
-                ["git", "status", "--porcelain"]
-            ).splitlines()
-            if not line.strip().startswith(b"??")
-        ]
+    def assert_nondirty(cls, allowed_paths=None):
+        allowed_set = set(allowed_paths or [])
+        raw_lines = subprocess.check_output(["git", "status", "--porcelain"]).splitlines()
+        dirty_lines = []
+        for raw in raw_lines:
+            stripped = raw.strip()
+            if stripped.startswith(b"??"):
+                continue
+            if allowed_set:
+                path = raw[3:].decode("utf-8", errors="replace").strip()
+                if " -> " in path:
+                    path = path.split(" -> ")[-1]
+                if path in allowed_set:
+                    continue
+            dirty_lines.append(stripped)
 
-        if lines:
+        if dirty_lines:
             raise WorkingDirectoryIsDirtyException(
                 "Git working directory is not clean:\n{}".format(
-                    b"\n".join(lines).decode()
+                    b"\n".join(dirty_lines).decode()
                 )
             )
 
@@ -121,6 +132,10 @@ class Git(BaseVCS):
     @classmethod
     def add_path(cls, path):
         subprocess.check_output(["git", "add", "--update", path])
+
+    @classmethod
+    def add_extra_path(cls, path):
+        subprocess.check_output(["git", "add", path])
 
     @classmethod
     def tag(cls, sign, name, message):
